@@ -19,3 +19,8 @@ node scripts/render.cjs index.html /tmp/arbejdsmarkedstal /tmp/arbejdsmarkedet.h
 ```
 
 Hver figur har et direkte kildelink. Tabelvalg og beregninger findes i `scripts/sources.py`.
+
+
+## Ledige stillinger pr. kvartal
+
+Den ekstra figur henter LSK12 direkte fra Statistikbanken ved indlæsning med vacancies.js. Alle sektorer og privat sektor vises som antal og andele, uden sæsonkorrektion. Gemte tal bevares med tydelig fejlstatus ved kildefejl. Figuren følger det globale periodevalg og holdes uden for månedsfigurernes renderingsloop.
