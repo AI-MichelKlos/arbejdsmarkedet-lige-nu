@@ -23,4 +23,4 @@ Hver figur har et direkte kildelink. Tabelvalg og beregninger findes i `scripts/
 
 ## Ledige stillinger pr. kvartal
 
-Den ekstra figur henter LSK12 direkte fra Statistikbanken ved indlæsning med vacancies.js. Alle sektorer og privat sektor vises som antal og andele, uden sæsonkorrektion. Gemte tal bevares med tydelig fejlstatus ved kildefejl. Figuren følger det globale periodevalg og holdes uden for månedsfigurernes renderingsloop.
+Figuren henter LSK15 direkte fra Statistikbanken med vacancies.js. Udtrækket bruger Brancher i alt (B til O) og sæsonkorrigeret antal og andel. Kvartalsfiguren følger det globale periodevalg.

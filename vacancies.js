@@ -1,74 +1,138 @@
-/* Independent browser refresh of quarterly vacancies from Statistics Denmark. */
 (() => {
-'use strict';
-const card = document.getElementById('ledige-stillinger');
-if (!card) return;
-const fmt = (v, d=0) => Number(v).toLocaleString('da-DK', {minimumFractionDigits:d,maximumFractionDigits:d});
-const periodLabel = p => p.slice(-1)+'. kvartal '+p.slice(0,4);
-let years = 3;
-let rows = [
-{period:'2026K1',total:68399,rate:2.1,private:51957,privateRate:2.2},
-{period:'2026K2',total:76199,rate:2.3,private:59418,privateRate:2.5},
-{period:'2026K3',total:68535,rate:2.1,private:54251,privateRate:2.3}
-];
-function decode(payload) {
- const ds=payload.dataset, dims=ds.dimension, ids=dims.id, sizes=dims.size;
- const idx = code => dims[code].category.index;
- const periods=Object.keys(idx('Tid')).sort();
- function value(period,sector,unit) {
-  const coords={Tid:period,REGION:'001',SEKTOR:sector,ENHED:unit,ContentsCode:'LSK12'};
-  let flat=0;
-  ids.forEach((id,i)=>{
-   const position=idx(id)[coords[id]];
-   if (!Number.isInteger(position)) throw new Error('Ukendt tabeldimension');
-   flat=flat*sizes[i]+position;
+  'use strict';
+  const card = document.getElementById('ledige-stillinger');
+  if (!card) return;
+
+  const api = 'https://api.statbank.dk/v1/';
+  const quarter = /^\d{4}K[1-4]$/;
+  const fmt = (value, digits = 0) => value.toLocaleString('da-DK', {
+    minimumFractionDigits: digits, maximumFractionDigits: digits
   });
-  const v=Array.isArray(ds.value)?ds.value[flat]:ds.value[String(flat)];
-  return typeof v==='number'&&Number.isFinite(v)?v:null;
- }
- const result=periods.map(period=>({period,total:value(period,'1000','LS'),rate:value(period,'1000','ALS'),private:value(period,'1040','LS'),privateRate:value(period,'1040','ALS')}));
- for(const r of result) {
-  if(!/^\d{4}K[1-4]$/.test(r.period)) throw new Error('Ugyldig periode');
-  for(const k of ['total','rate','private','privateRate']) if(r[k]!==null && (!Number.isFinite(r[k])||r[k]<0)) throw new Error('Ugyldigt tal');
-  if(r.total!==null&&r.private!==null&&r.private>r.total) throw new Error('Sektorer passer ikke');
-  if((r.rate??0)>100||(r.privateRate??0)>100) throw new Error('Ugyldig andel');
- }
- const available=result.filter(r=>[r.total,r.rate,r.private,r.privateRate].every(Number.isFinite));
- if(!available.length) throw new Error('Ingen komplette kvartaler');
- return available;
-}
-function render() {
- const last=rows.at(-1);
- card.querySelector('.eyebrow span').textContent=periodLabel(last.period);
- for(const [key,d] of [['total',0],['private',0],['rate',1],['privateRate',1]]) card.querySelector('[data-vacancy="'+key+'"]').textContent=fmt(last[key],d);
- const body=card.querySelector('tbody');body.replaceChildren();
- for(const r of [...rows].reverse()){
-  const tr=document.createElement('tr');
-  [periodLabel(r.period),fmt(r.total),fmt(r.rate,1)+' %',fmt(r.private),fmt(r.privateRate,1)+' %'].forEach((v,i)=>{const c=document.createElement(i?'td':'th');if(!i)c.scope='row';c.textContent=v;tr.appendChild(c);});
-  body.appendChild(tr);
- }
- const serial=p=>Number(p.slice(0,4))*4+Number(p.slice(-1))-1;
- const end=serial(last.period),start=end-years*4;
- const shown=rows.filter(r=>serial(r.period)>=start);
- const max=Math.max(...shown.map(r=>r.total),1);
- const step=Math.max(1000,Math.ceil(max/50000)*10000),top=Math.ceil(max/step)*step;
- let svg='';
- for(let v=0;v<=top;v+=step){const y=130-120*v/top;svg+='<path d="M0 '+y+'h520" stroke="#d5dfdc"/><text x="528" y="'+(y+4)+'">'+fmt(v)+'</text>';}
- for(const [key,color]of [['total','#006d66'],['private','#9b4730']]){
-  let prev=null;
-  const points=shown.map(r=>{const s=serial(r.period),move=prev===null||s!==prev+1;prev=s;return(move?'M':'L')+(520*(s-start)/(end-start)).toFixed(2)+' '+(130-120*r[key]/top).toFixed(2);});
-  svg+='<path d="'+points.join(' ')+'" fill="none" stroke="'+color+'" stroke-width="3"/>';
- }
- card.querySelector('svg').innerHTML=svg;
- const startPeriod=Math.floor(start/4)+'K'+(start%4+1);
- card.querySelector('.axis span:first-child').textContent=periodLabel(startPeriod);
- card.querySelector('.axis span:last-child').textContent=periodLabel(last.period);
-}
-document.querySelectorAll('.global-periods button[data-years]').forEach(button=>button.addEventListener('click',()=>{years=Number(button.dataset.years);render();}));
-render();
-const query=new URLSearchParams({REGION:'001',ENHED:'LS,ALS',SEKTOR:'1000,1040',Tid:'*',lang:'da'});
-fetch('https://api.statbank.dk/v1/data/LSK12/JSONSTAT?'+query,{cache:'no-store'})
-.then(r=>{if(!r.ok)throw new Error('Kilden svarede ikke');return r.json();})
-.then(data=>{const fresh=decode(data);if(fresh.at(-1).period<rows.at(-1).period)throw new Error('Kilden er ældre end de gemte tal');rows=fresh;render();card.querySelector('[data-vacancy-status]').textContent='Kontrolleret direkte hos Danmarks Statistik ved indlæsning.';})
-.catch(()=>{card.querySelector('[data-vacancy-status]').textContent='Seneste kildehentning mislykkedes. Gemte tal vises; genindlæs siden for at prøve igen.';});
+  const label = period => period.slice(-1) + '. kvartal ' + period.slice(0, 4);
+  const serial = period => Number(period.slice(0, 4)) * 4 + Number(period.slice(-1)) - 1;
+  let rows = [];
+
+  async function getJson(url) {
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) throw new Error('Statistikbanken svarede med ' + response.status);
+    return response.json();
+  }
+
+  function selection(meta) {
+    const variables = meta.variables;
+    const branch = variables.find(variable => variable.values.some(value => value.id === 'A-V' && /brancher i alt/i.test(value.text)));
+    const unit = variables.find(variable => variable.id.toUpperCase() === 'ENHED');
+    const season = variables.find(variable => variable.values.some(value => /^sæsonkorrigeret$/i.test(value.text.trim())));
+    const time = variables.find(variable => variable.time);
+    const count = unit?.values.find(value => /^ledige stillinger.*antal/i.test(value.text.trim()));
+    const rate = unit?.values.find(value => /^andel ledige stillinger/i.test(value.text.trim()));
+    const adjusted = season?.values.find(value => /^sæsonkorrigeret$/i.test(value.text.trim()));
+    if (!branch || !season || !time || !count || !rate || !adjusted) {
+      throw new Error('LSK15 har ændret tabelvalg');
+    }
+    const query = new URLSearchParams({
+      [branch.id]: 'A-V', [unit.id]: count.id + ',' + rate.id,
+      [season.id]: adjusted.id, [time.id]: '*', lang: 'da'
+    });
+    return { query, timeId: time.id, unitId: unit.id, countId: count.id, rateId: rate.id };
+  }
+
+  function decode(payload, config) {
+    const dataset = payload.dataset;
+    const dimensions = dataset.dimension;
+    const ids = dimensions.id;
+    const sizes = dimensions.size;
+    const timeId = ids.find(id => id.toLowerCase() === config.timeId.toLowerCase());
+    const unitId = ids.find(id => id.toLowerCase() === config.unitId.toLowerCase());
+    if (!timeId || !unitId) throw new Error('Uventede dimensioner fra LSK15');
+
+    function value(period, unit) {
+      let index = 0;
+      for (const [i, id] of ids.entries()) {
+        if (id !== timeId && id !== unitId && sizes[i] !== 1) throw new Error('Uventet antal filtre');
+        const code = id === timeId ? period : id === unitId ? unit : null;
+        const position = code === null ? 0 : dimensions[id].category.index[code];
+        if (!Number.isInteger(position)) throw new Error('Uventet kode fra LSK15');
+        index = index * sizes[i] + position;
+      }
+      const result = dataset.value[index];
+      return Number.isFinite(result) && result >= 0 ? result : null;
+    }
+
+    const result = Object.keys(dimensions[timeId].category.index).filter(period => quarter.test(period)).sort().map(period => ({
+      period, count: value(period, config.countId), rate: value(period, config.rateId)
+    }));
+    if (!result.length || !result.some(row => row.count !== null) || !result.some(row => row.rate !== null)
+        || result.some(row => row.rate > 100)) throw new Error('Ufuldstændige LSK15-tal');
+    return result.filter(row => row.count !== null || row.rate !== null);
+  }
+
+  function chart(key, shown, start, end) {
+    const digits = key === 'rate' ? 1 : 0;
+    const peak = Math.max(key === 'rate' ? 1 : 1000, ...shown.map(row => row[key] ?? 0));
+    const step = key === 'rate' ? Math.max(0.5, Math.ceil(peak / 2.5) / 2) : Math.max(1000, Math.ceil(peak / 50000) * 10000);
+    const ticks = Math.ceil(peak / step);
+    const y = value => 130 - 120 * value / (ticks * step);
+    let markup = '';
+    for (let i = 0; i <= ticks; i++) {
+      const height = y(i * step);
+      markup += '<path d="M0 ' + height + 'h520" stroke="#d5dfdc"/><text x="528" y="' +
+        (height + 4) + '">' + fmt(i * step, digits) + (digits ? ' %' : '') + '</text>';
+    }
+    let previous = null;
+    let path = '';
+    for (const row of shown) {
+      if (row[key] === null) continue;
+      const current = serial(row.period);
+      path += (previous === current - 1 ? 'L' : 'M') + (520 * (current - start) / (end - start)).toFixed(2) +
+        ' ' + y(row[key]).toFixed(2) + ' ';
+      previous = current;
+    }
+    const color = key === 'rate' ? '#9b4730' : '#006d66';
+    card.querySelector('[data-series="' + key + '"]').innerHTML = markup + '<path d="' + path + '" fill="none" stroke="' + color + '" stroke-width="3"/>';
+  }
+
+  function render() {
+    if (!rows.length) return;
+    const years = Number(document.querySelector('.global-periods button[aria-pressed="true"]')?.dataset.years) || 3;
+    const last = rows.at(-1);
+    const end = serial(last.period);
+    const start = end - years * 4;
+    const shown = rows.filter(row => serial(row.period) >= start);
+    const display = (value, digits) => value === null ? 'Mangler' : fmt(value, digits);
+    card.querySelector('.eyebrow span').textContent = label(last.period);
+    card.querySelector('[data-vacancy="count"]').textContent = display(last.count, 0);
+    card.querySelector('[data-vacancy="rate"]').textContent = display(last.rate, 1);
+    const body = card.querySelector('tbody');
+    body.replaceChildren();
+    for (const row of [...shown].reverse()) {
+      const tr = body.insertRow();
+      const period = document.createElement('th');
+      period.scope = 'row';
+      period.textContent = label(row.period);
+      tr.appendChild(period);
+      tr.insertCell().textContent = display(row.count, 0);
+      tr.insertCell().textContent = row.rate === null ? 'Mangler' : fmt(row.rate, 1) + ' %';
+    }
+    chart('count', shown, start, end);
+    chart('rate', shown, start, end);
+    card.querySelector('.axis span:first-child').textContent = label(Math.floor(start / 4) + 'K' + (start % 4 + 1));
+    card.querySelector('.axis span:last-child').textContent = label(last.period);
+    card.querySelector('[data-vacancy-data]').hidden = false;
+  }
+
+  document.querySelector('.global-periods')?.addEventListener('click', event => {
+    if (event.target.closest('button[data-years]')) queueMicrotask(render);
+  });
+  const status = card.querySelector('[data-vacancy-status]');
+  getJson(api + 'tableinfo/LSK15?format=JSON&lang=da')
+    .then(async meta => {
+      const config = selection(meta);
+      rows = decode(await getJson(api + 'data/LSK15/JSONSTAT?' + config.query), config);
+      render();
+      status.hidden = true;
+    })
+    .catch(() => {
+      status.textContent = 'Statistikbankens tal kunne ikke hentes. Prøv at genindlæse siden, eller åbn LSK15 via kildelinket.';
+    });
 })();
