@@ -1,7 +1,8 @@
 name: Opdater arbejdsmarkedstal
 on:
   schedule:
-    - cron: '35 10 * * 1-5'
+    - cron: "0 8 * * 1-5"
+      timezone: "Europe/Copenhagen"
   workflow_dispatch:
   push:
     branches: [main]
