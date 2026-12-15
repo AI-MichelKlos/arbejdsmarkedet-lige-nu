@@ -110,7 +110,23 @@ def statbank(table, selection, month_limit=121):
     return [(r,number(r["INDHOLD"])) for r in rows]
 
 def jobs():
-    return {r["TID"]:[v] for r,v in statbank("LBESK104",{"SEKTOR":["1000"]})}
+    current = {r["TID"]: [v] for r, v in statbank("LBESK104", {"SEKTOR": ["1000"]})}
+    first = min(current)
+    latest = max(current)
+    window_start = f"{int(latest[:4]) - 10}M{latest[-2:]}"
+    if window_start >= first:
+        return current
+
+    # LBESK04 is the archived seasonally adjusted sector table.
+    # Only use its national total before LBESK104 starts.
+    meta = json.loads(request(DST + "tableinfo/LBESK04?format=JSON&lang=da"))
+    sector = next(v for v in meta["variables"] if not v["time"])
+    total = next(v["id"] for v in sector["values"]
+                 if v["text"].strip().casefold() in {"i alt", "sektorer i alt", "sektor i alt"}
+                 or v["id"] == "1000")
+    history = {r["TID"]: [v] for r, v in statbank("LBESK04", {sector["id"]: [total]}, 240)
+               if window_start <= r["TID"] < first and v is not None}
+    return {**history, **current}
 
 def prices():
     data={}
