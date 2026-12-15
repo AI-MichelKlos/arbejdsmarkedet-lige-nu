@@ -161,7 +161,7 @@ function snapshot(article, [period, rows]) {
 }
 
 for (const article of document.querySelectorAll('main article')) {
-  if (article.dataset.liveSource === 'statbank') continue;
+  if (article.dataset.liveSource === 'statbank' || article.hasAttribute('data-static-figure')) continue;
   const id = article.id;
   const data = JSON.parse(fs.readFileSync(path.join(dataDir, id+'.json'), 'utf8'));
   if (Array.isArray(data)) snapshot(article, data);
