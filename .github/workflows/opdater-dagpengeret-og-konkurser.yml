@@ -1,0 +1,72 @@
+name: Opdater dagpengeret og konkurser
+on:
+  schedule:
+    - cron: '30 8 * * 1-5'
+      timezone: Europe/Copenhagen
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/opdater-dagpengeret-og-konkurser.yml'
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: opdater-arbejdsmarkedstal
+  cancel-in-progress: false
+jobs:
+  opdater:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Hent de to serier fra Analytisk overblik
+        run: |
+          PYTHONPATH=scripts python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from sources import request
+
+          html = request("https://raw.githubusercontent.com/AI-MichelKlos/Dashboard/HEAD/index.html")
+          data, _ = json.JSONDecoder().raw_decode(html.split("const DATA=", 1)[1].lstrip())
+          directory = Path(os.environ["RUNNER_TEMP"]) / "overblikstal"
+          directory.mkdir(exist_ok=True)
+          for target, key, columns in (
+              ("opbrugt-dagpengeret", "expiredBenefits",
+               ("oneYearGraduate", "otherGraduates", "otherUnemployed")),
+              ("konkurser", "bankruptcies", ("bankruptcies", "lostJobs")),
+          ):
+              series = data[key]
+              periods = series["labels"]
+              if not periods or len(set(periods)) != len(periods):
+                  raise ValueError(f"Ugyldige perioder for {target}")
+              values = zip(*(series[column] for column in columns), strict=True)
+              rows = dict(zip(periods, values, strict=True))
+              (directory / (target + ".json")).write_text(json.dumps(rows, allow_nan=False))
+              print(target, max(rows))
+          PY
+      - name: Opdater figurerne og publicér
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/render.cjs index.html "$RUNNER_TEMP/overblikstal" "$RUNNER_TEMP/ny-side.html" opbrugt-dagpengeret,konkurser
+          cp "$RUNNER_TEMP/ny-side.html" index.html
+          if ! git diff --quiet -- index.html; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add index.html
+            git commit -m "Opdater dagpengeret og konkurser fra Analytisk overblik"
+            git push origin HEAD:main
+          fi
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest" --jq 'if .status=="built" then .commit else "" end')
+          if [ "$latest" != "$(git rev-parse HEAD)" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
+          fi
