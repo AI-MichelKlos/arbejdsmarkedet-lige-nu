@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const [input, dataDir, output] = process.argv.slice(2);
+const [input, dataDir, output, figureList] = process.argv.slice(2);
 const dom = new JSDOM(fs.readFileSync(input, 'utf8'));
 const document = dom.window.document;
 const months = 'januar februar marts april maj juni juli august september oktober november december'.split(' ');
@@ -31,8 +31,9 @@ function label(period) {
 function setPeriod(article, period) {
   if (!dateKey.test(period)) throw new Error('Ugyldig periode for ' + article.id);
   const badge = article.querySelector('.eyebrow span');
-  const [month, year] = badge.textContent.split(' ');
-  const old = year + 'M' + String(months.indexOf(month) + 1).padStart(2, '0');
+  const [month, year] = badge.textContent.trim().split(/[ /]+/);
+  const oldMonth = /^\d+$/.test(month) ? Number(month) : months.indexOf(month) + 1;
+  const old = year + 'M' + String(oldMonth).padStart(2, '0');
   if (period < old) throw new Error('Kilden går tilbage i tid for ' + article.id);
   badge.textContent = label(period);
 }
@@ -66,7 +67,7 @@ function scale(id, values) {
 
 function lines(id, pane, rows) {
   const svg = pane.querySelector('svg');
-  const n = ['langtidsledighed', 'priser'].includes(id) ? 2 : 1;
+  const n = rows[0].length;
   const values = rows.flatMap(row => row.slice(0, n)).filter(Number.isFinite);
   if (!values.length) throw new Error('Tom graf: ' + id);
   const [start, end, step] = scale(id, values);
@@ -96,7 +97,7 @@ function timeSeries(article, data) {
   const period = Object.keys(data).sort().at(-1);
   setPeriod(article, period);
   const metrics = [...article.querySelectorAll('.metrics > div')];
-  const units = metrics.map(div => div.querySelector('em').textContent);
+  const units = metrics.map(div => div.querySelector('em')?.textContent ?? '');
   const current = data[period];
   if (current.length !== units.length || !current.every(Number.isFinite)) throw new Error('Seneste observation mangler for ' + id);
   for (const [p, row] of Object.entries(data)) {
@@ -105,7 +106,7 @@ function timeSeries(article, data) {
   metrics.forEach((metric, i) => {
     const percent = units[i] === '%';
     const em = metric.querySelector('em');
-    metric.querySelector('b').replaceChildren(format(current[i], Number(percent)) + ' ', em);
+    metric.querySelector('b').replaceChildren(format(current[i], Number(percent)), ...(em ? [' ', em] : []));
     [...metric.querySelectorAll('small')].forEach((small, k) => {
       const monthsBack = k ? 1 : 12;
       const prev = data[offset(period, -monthsBack)]?.[i];
@@ -161,11 +162,12 @@ function snapshot(article, [period, rows]) {
 }
 
 for (const article of document.querySelectorAll('main article')) {
-  if (article.dataset.liveSource === 'statbank' || article.hasAttribute('data-static-figure')) continue;
   const id = article.id;
+  if (figureList ? !figureList.split(',').includes(id) :
+      article.dataset.liveSource === 'statbank' || article.hasAttribute('data-static-figure')) continue;
   const data = JSON.parse(fs.readFileSync(path.join(dataDir, id+'.json'), 'utf8'));
   if (Array.isArray(data)) snapshot(article, data);
   else timeSeries(article, data);
-  article.querySelector('footer a').href = sources[id];
+  if (sources[id]) article.querySelector('footer a').href = sources[id];
 }
 fs.writeFileSync(output, dom.serialize());
