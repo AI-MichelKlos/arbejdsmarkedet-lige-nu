@@ -67,7 +67,8 @@ function scale(id, values) {
 
 function lines(id, pane, rows) {
   const svg = pane.querySelector('svg');
-  const n = rows[0].length;
+  const n = ['opbrugt-dagpengeret', 'konkurser'].includes(id) ? rows[0].length :
+    ['langtidsledighed', 'priser'].includes(id) ? 2 : 1;
   const values = rows.flatMap(row => row.slice(0, n)).filter(Number.isFinite);
   if (!values.length) throw new Error('Tom graf: ' + id);
   const [start, end, step] = scale(id, values);
